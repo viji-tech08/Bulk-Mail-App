@@ -12,7 +12,6 @@ dotenv.config();
 
 const app = express();
 
-// Security and middleware
 app.use(helmet());
 
 app.use(cors({
@@ -21,7 +20,6 @@ app.use(cors({
 
 app.use(express.json({ limit: "100kb" }));
 
-// Limit API requests
 const sendLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 5,
@@ -30,31 +28,50 @@ const sendLimiter = rateLimit({
   }
 });
 
-// Test API
+// MongoDB connection
+let dbConnection;
+
+const connectDB = async () => {
+  if (mongoose.connection.readyState === 1) return;
+
+  if (!dbConnection) {
+    dbConnection = mongoose.connect(process.env.MONGO_URI);
+  }
+
+  try {
+    await dbConnection;
+  } catch (error) {
+    dbConnection = null;
+    throw error;
+  }
+};
+
+// Connect to MongoDB before handling requests
+app.use(async (req, res, next) => {
+  try {
+    await connectDB();
+    next();
+  } catch (error) {
+    console.error("MongoDB Connection Error:", error.message);
+    res.status(500).json({
+      message: "Database connection failed."
+    });
+  }
+});
+
 app.get("/", (req, res) => {
   res.send("Bulk Mail API is running!");
 });
 
-// Email routes
-app.use(
-  "/api/emails/send",
-  sendLimiter
-);
-
+app.use("/api/emails/send", sendLimiter);
 app.use("/api/emails", emailRoutes);
 
-// MongoDB connection
-mongoose.connect(process.env.MONGO_URI)
-  .then(() => {
-    console.log("MongoDB Connected Successfully!");
+// Export Express app for Vercel
+export default app;
 
-    app.listen(process.env.PORT || 5000, () => {
-      console.log(
-        `Server running on port ${process.env.PORT || 5000}`
-      );
-    });
-  })
-  .catch((error) => {
-    console.error("MongoDB Connection Error:", error.message);
-    process.exit(1);
+// Run local server only outside Vercel
+if (!process.env.VERCEL) {
+  app.listen(process.env.PORT || 5000, () => {
+    console.log(`Server running on port ${process.env.PORT || 5000}`);
   });
+}
