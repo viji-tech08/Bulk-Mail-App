@@ -3,7 +3,7 @@ import { useState, useEffect } from "react";
 import axios from "axios";
 import "./App.css";
 
-const API_URL = "http://localhost:5000/api/emails";
+const API_URL = "https://bulk-mail-app-one-woad.vercel.app/api/emails";
 
 function App() {
   const [subject, setSubject] = useState("");
