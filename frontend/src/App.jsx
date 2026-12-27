@@ -1,6 +1,7 @@
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import axios from "axios";
+import { readSheet } from "read-excel-file/browser";
 import "./App.css";
 
 const API_URL = "https://bulk-mail-app-one-woad.vercel.app/api/emails";
@@ -15,13 +16,15 @@ function App() {
   const [message, setMessage] = useState("");
   const [messageType, setMessageType] = useState("");
 
+  const [dragActive, setDragActive] = useState(false);
+  const [fileName, setFileName] = useState("");
+
+  const fileInputRef = useRef(null);
+
   // Fetch Email History
   const fetchHistory = async () => {
     try {
-      const response = await axios.get(
-        `${API_URL}/history`
-      );
-
+      const response = await axios.get(`${API_URL}/history`);
       setHistory(response.data);
     } catch (error) {
       console.error("History error:", error.message);
@@ -32,6 +35,90 @@ function App() {
     fetchHistory();
   }, []);
 
+  // Read Excel File
+  const handleFile = async (file) => {
+    if (!file) return;
+
+    if (!file.name.toLowerCase().endsWith(".xlsx")) {
+      setMessage("Please upload an .xlsx Excel file.");
+      setMessageType("error");
+      return;
+    }
+
+    try {
+      const rows = await readSheet(file);
+
+      const emailList = rows
+        .map((row) => row[0])
+        .filter((value) => value !== null && value !== undefined)
+        .map((value) => String(value).trim().toLowerCase())
+        .filter((value) => value !== "");
+
+      const cleanedEmails = emailList.filter(
+        (email) =>
+          !["email", "email address", "e-mail", "email id"].includes(email)
+      );
+
+      const uniqueEmails = [...new Set(cleanedEmails)];
+
+      const validEmails = uniqueEmails.filter((email) =>
+        /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+      );
+
+      const invalidCount = uniqueEmails.length - validEmails.length;
+
+      if (validEmails.length === 0) {
+        setMessage("No valid email addresses found in Column A.");
+        setMessageType("error");
+        return;
+      }
+
+      if (validEmails.length > 50) {
+        setMessage("Maximum 50 recipients allowed.");
+        setMessageType("error");
+        return;
+      }
+
+      setRecipients(validEmails.join("\n"));
+      setFileName(file.name);
+
+      setMessage(
+        `Successfully imported ${validEmails.length} email(s).` +
+        (invalidCount > 0 ? ` Skipped ${invalidCount} invalid entry(s).` : "")
+      );
+
+      setMessageType(invalidCount > 0 ? "warning" : "success");
+
+    } catch (error) {
+      console.error("Excel error:", error);
+      setMessage("Unable to read Excel file. Please check the file.");
+      setMessageType("error");
+    }
+  };
+
+  // File Selection
+  const handleFileChange = (e) => {
+    handleFile(e.target.files[0]);
+    e.target.value = "";
+  };
+
+  // Drag and Drop
+  const handleDragOver = (e) => {
+    e.preventDefault();
+    setDragActive(true);
+  };
+
+  const handleDragLeave = (e) => {
+    e.preventDefault();
+    setDragActive(false);
+  };
+
+  const handleDrop = (e) => {
+    e.preventDefault();
+    setDragActive(false);
+    handleFile(e.dataTransfer.files[0]);
+  };
+
   // Send Email
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -41,16 +128,28 @@ function App() {
 
     const emailList = recipients
       .split(/[\s,;]+/)
-      .map(email => email.trim())
+      .map((email) => email.trim().toLowerCase())
       .filter(Boolean);
 
-    if (!subject.trim() || !body.trim() || emailList.length === 0) {
+    const uniqueEmails = [...new Set(emailList)];
+
+    if (!subject.trim() || !body.trim() || uniqueEmails.length === 0) {
       setMessage("Please fill all fields!");
       setMessageType("error");
       return;
     }
 
-    if (emailList.length > 50) {
+    const invalidEmails = uniqueEmails.filter(
+      (email) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+    );
+
+    if (invalidEmails.length > 0) {
+      setMessage("Please enter valid email addresses.");
+      setMessageType("error");
+      return;
+    }
+
+    if (uniqueEmails.length > 50) {
       setMessage("Maximum 50 recipients allowed.");
       setMessageType("error");
       return;
@@ -59,14 +158,11 @@ function App() {
     setLoading(true);
 
     try {
-      const response = await axios.post(
-        `${API_URL}/send`,
-        {
-          subject,
-          body,
-          recipients: emailList
-        }
-      );
+      const response = await axios.post(`${API_URL}/send`, {
+        subject,
+        body,
+        recipients: uniqueEmails
+      });
 
       const { sentCount, failedCount, status } = response.data;
 
@@ -75,13 +171,17 @@ function App() {
       );
 
       setMessageType(
-        status === "sent" ? "success" :
-        status === "partial" ? "warning" : "error"
+        status === "sent"
+          ? "success"
+          : status === "partial"
+          ? "warning"
+          : "error"
       );
 
       setSubject("");
       setBody("");
       setRecipients("");
+      setFileName("");
 
       fetchHistory();
 
@@ -133,10 +233,54 @@ function App() {
               required
             />
 
+            <label>Upload Excel File</label>
+
+            <div
+              onDragOver={handleDragOver}
+              onDragLeave={handleDragLeave}
+              onDrop={handleDrop}
+              onClick={() => fileInputRef.current.click()}
+              style={{
+                border: dragActive
+                  ? "2px dashed #2563eb"
+                  : "2px dashed #999",
+                background: dragActive ? "#eff6ff" : "#f9fafb",
+                borderRadius: "10px",
+                padding: "30px 15px",
+                textAlign: "center",
+                cursor: "pointer",
+                marginBottom: "15px"
+              }}
+            >
+              <div style={{ fontSize: "32px" }}>📂</div>
+
+              <h3 style={{ margin: "10px 0" }}>
+                Drag and Drop File Here
+              </h3>
+
+              <p>or click to upload Excel file</p>
+
+              <small>Supported format: .xlsx</small>
+
+              {fileName && (
+                <p style={{ color: "green", marginTop: "10px" }}>
+                  Selected: {fileName}
+                </p>
+              )}
+            </div>
+
+            <input
+              type="file"
+              accept=".xlsx"
+              ref={fileInputRef}
+              onChange={handleFileChange}
+              style={{ display: "none" }}
+            />
+
             <label>Recipient Emails</label>
 
             <textarea
-              placeholder="Enter email addresses separated by commas or new lines"
+              placeholder="Upload Excel or enter email addresses manually"
               value={recipients}
               onChange={(e) => setRecipients(e.target.value)}
               rows="4"
@@ -144,8 +288,7 @@ function App() {
             />
 
             <small>
-              Maximum 50 recipients. Separate emails
-              using commas or new lines.
+              Maximum 50 recipients. Separate emails using commas or new lines.
             </small>
 
             <label>Email Message</label>
